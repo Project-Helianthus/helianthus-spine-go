@@ -188,8 +188,8 @@ func TestProvenanceManifestBindsUpstream(t *testing.T) {
 	if len(manifest.ReviewedPatches) != 1 {
 		t.Fatalf("manifest reviewed_patches = %d; want exactly one upstream race fix", len(manifest.ReviewedPatches))
 	}
-	if len(manifest.DownstreamPatches) != 7 {
-		t.Fatalf("manifest downstream_patches = %d; want seven reviewed squash-compatible contributions", len(manifest.DownstreamPatches))
+	if len(manifest.DownstreamPatches) != 8 {
+		t.Fatalf("manifest downstream_patches = %d; want eight reviewed squash-compatible contributions", len(manifest.DownstreamPatches))
 	}
 	downstream := manifest.DownstreamPatches[0]
 	downstreamWants := []struct{ name, got, want string }{
@@ -349,6 +349,26 @@ func TestProvenanceManifestBindsUpstream(t *testing.T) {
 	if !reflect.DeepEqual(testStructure.Files, wantTestStructureFiles) {
 		t.Errorf("manifest test-structure files = %v; want %v", testStructure.Files, wantTestStructureFiles)
 	}
+	incentiveDelete := manifest.DownstreamPatches[7]
+	incentiveDeleteWants := []struct{ name, got, want string }{
+		{"incentive-delete.issue", incentiveDelete.Issue, "https://github.com/Project-Helianthus/helianthus-spine-go/issues/23"},
+		{"incentive-delete.pull_request", incentiveDelete.PullRequest, "https://github.com/Project-Helianthus/helianthus-spine-go/pull/24"},
+	}
+	for _, check := range incentiveDeleteWants {
+		if check.got != check.want {
+			t.Errorf("manifest %s = %q; want %q", check.name, check.got, check.want)
+		}
+	}
+	wantIncentiveDeleteFiles := []string{
+		"contracttests/dependency_closure_test.go",
+		"spine/device_remote.go",
+		"spine/device_remote_test.go",
+		"spine/incentive_delete_selector.go",
+		"spine/incentive_delete_selector_test.go",
+	}
+	if !reflect.DeepEqual(incentiveDelete.Files, wantIncentiveDeleteFiles) {
+		t.Errorf("manifest incentive-delete files = %v; want %v", incentiveDelete.Files, wantIncentiveDeleteFiles)
+	}
 	for name, record := range map[string]struct {
 		content string
 		patch   string
@@ -359,6 +379,7 @@ func TestProvenanceManifestBindsUpstream(t *testing.T) {
 		"unknown-fields":        {content: unknownFields.ContentSHA256, patch: unknownFields.PatchSHA256},
 		"dispatch-disposition":  {content: dispatchDisposition.ContentSHA256, patch: dispatchDisposition.PatchSHA256},
 		"hvac-erratum":          {content: hvacErratum.ContentSHA256, patch: hvacErratum.PatchSHA256},
+		"incentive-delete":      {content: incentiveDelete.ContentSHA256, patch: incentiveDelete.PatchSHA256},
 	} {
 		for kind, digest := range map[string]string{"content": record.content, "patch": record.patch} {
 			if !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(digest) {
