@@ -360,6 +360,7 @@ func TestProvenanceManifestBindsUpstream(t *testing.T) {
 		}
 	}
 	wantIncentiveDeleteFiles := []string{
+		"contracttests/dependency_closure_test.go",
 		"spine/device_remote.go",
 		"spine/device_remote_test.go",
 		"spine/incentive_delete_selector.go",
