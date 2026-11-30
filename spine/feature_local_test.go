@@ -516,6 +516,7 @@ func (s *LocalFeatureTestSuite) Test_Write() {
 		},
 		CmdClassifier: model.CmdClassifierTypeWrite,
 		FeatureRemote: s.remoteSubFeature,
+		DeviceRemote:  s.remoteSubFeature.Device(),
 		Cmd: model.CmdType{
 			LoadControlLimitListData: &model.LoadControlLimitListDataType{},
 		},
@@ -523,6 +524,7 @@ func (s *LocalFeatureTestSuite) Test_Write() {
 
 	err := s.localServerFeatureWrite.HandleMessage(msg)
 	assert.Nil(s.T(), err)
+	assert.True(s.T(), msg.WriteApprovalDeadline.IsZero())
 }
 
 func (s *LocalFeatureTestSuite) Test_SetWriteApprovalCallback_Invalid() {
@@ -702,9 +704,8 @@ func (s *LocalFeatureTestSuite) Test_Write_Callback_Two_Fail() {
 }
 
 func (s *LocalFeatureTestSuite) Test_Write_Callback_Timeout() {
-	s.localServerFeatureWrite.SetWriteApprovalTimeout(time.Millisecond * 500)
-
-	s.senderMock.EXPECT().ResultError(mock.Anything, mock.Anything, mock.Anything).Return(nil).Once()
+	const approvalTimeout = 500 * time.Millisecond
+	s.localServerFeatureWrite.SetWriteApprovalTimeout(approvalTimeout)
 
 	msg := &api.Message{
 		RequestHeader: &model.HeaderType{
@@ -719,22 +720,57 @@ func (s *LocalFeatureTestSuite) Test_Write_Callback_Timeout() {
 		},
 	}
 
-	tempLSFWrite := s.localServerFeatureWrite
+	feature := s.localServerFeatureWrite
+	expired := make(chan time.Time, 1)
+	s.senderMock.EXPECT().ResultError(msg.RequestHeader, feature.Address(),
+		model.NewErrorTypeFromString("write not approved in time by application")).
+		Run(func(*model.HeaderType, *model.FeatureAddressType, *model.ErrorType) {
+			expired <- time.Now()
+		}).Return(nil).Once()
 
-	cb := func(msg *api.Message) {
-		time.Sleep(time.Second * 1)
-		result := model.ErrorType{
-			ErrorNumber: 0,
-		}
-		tempLSFWrite.ApproveOrDenyWrite(msg, result)
+	first := make(chan time.Time, 1)
+	s.Require().NoError(feature.AddWriteApprovalCallback(func(request *api.Message) {
+		first <- request.WriteApprovalDeadline
+	}))
+	consume := make(chan struct{}, 1)
+	defer close(consume)
+	delayed := make(chan *api.Message, 1)
+	s.Require().NoError(feature.AddWriteApprovalCallback(func(request *api.Message) {
+		// Queue the request for consumption after the timer fires.
+		<-consume
+		delayed <- request
+	}))
+
+	started := time.Now()
+	s.Require().Nil(feature.HandleMessage(msg))
+	returned := time.Now()
+	wait := time.After(5 * time.Second)
+	var deadline time.Time
+	select {
+	case deadline = <-first:
+	case <-wait:
+		s.T().Fatal("first write approval callback did not run")
+	}
+	s.False(deadline.Before(started.Add(approvalTimeout)))
+	s.False(deadline.After(returned.Add(approvalTimeout)))
+
+	select {
+	case expiredAt := <-expired:
+		s.False(expiredAt.Before(deadline))
+	case <-wait:
+		s.T().Fatal("pending write approval did not expire")
 	}
 
-	tempLSFWrite.AddWriteApprovalCallback(cb)
-	err := tempLSFWrite.HandleMessage(msg)
-	assert.Nil(s.T(), err)
-
-	// callback is called asynchronously
-	time.Sleep(time.Second * 1)
+	// Let the second callback consume the request after the rejection.
+	consume <- struct{}{}
+	select {
+	case request := <-delayed:
+		s.Equal(deadline, request.WriteApprovalDeadline)
+		feature.ApproveOrDenyWrite(msg, model.ErrorType{})
+		feature.ApproveOrDenyWrite(request, model.ErrorType{})
+	case <-wait:
+		s.T().Fatal("delayed write approval callback did not run")
+	}
 }
 
 func (s *LocalFeatureTestSuite) Test_Set_Update() {
