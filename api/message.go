@@ -1,6 +1,10 @@
 package api
 
-import "github.com/Project-Helianthus/helianthus-spine-go/model"
+import (
+	"time"
+
+	"github.com/Project-Helianthus/helianthus-spine-go/model"
+)
 
 type Message struct {
 	RequestHeader *model.HeaderType
@@ -11,6 +15,10 @@ type Message struct {
 	FeatureRemote FeatureRemoteInterface
 	EntityRemote  EntityRemoteInterface
 	DeviceRemote  DeviceRemoteInterface
+
+	// WriteApprovalDeadline is local to the pending write approval. It is zero
+	// when no approval timer was started.
+	WriteApprovalDeadline time.Time `json:"-"`
 }
 
 type ResponseMessage struct {

@@ -189,7 +189,9 @@ func (r *FeatureLocal) addPendingApproval(msg *api.Message) {
 
 	ski := msg.DeviceRemote.Ski()
 
-	newTimer := time.AfterFunc(r.writeTimeout, func() {
+	deadline := time.Now().Add(r.writeTimeout)
+	msg.WriteApprovalDeadline = deadline
+	newTimer := time.AfterFunc(time.Until(deadline), func() {
 		r.muxResponseCB.Lock()
 		delete(r.pendingWriteApprovals[ski], *msg.RequestHeader.MsgCounter)
 		r.muxResponseCB.Unlock()
