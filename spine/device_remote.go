@@ -227,7 +227,7 @@ func decodeIncomingSpineDatagram(message []byte, datagram *model.Datagram) error
 	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
 		return errors.New("SPINE message contains trailing JSON data")
 	}
-	return nil
+	return validateIncentiveTableDeleteSelectors(message, datagram.Datagram)
 }
 
 func (d *DeviceRemote) Sender() api.SenderInterface {

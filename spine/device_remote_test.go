@@ -7,6 +7,7 @@ import (
 	"github.com/Project-Helianthus/helianthus-spine-go/model"
 	"github.com/Project-Helianthus/helianthus-spine-go/util"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 )
 
@@ -93,4 +94,40 @@ func (s *DeviceRemoteSuite) Test_Usecases() {
 
 	uc = s.remoteDevice.UseCases()
 	assert.NotNil(s.T(), uc)
+}
+
+type incomingCommandRecorder struct {
+	api.DeviceLocalInterface
+	commands []model.DatagramType
+}
+
+func (r *incomingCommandRecorder) ProcessCmd(datagram model.DatagramType, _ api.DeviceRemoteInterface) error {
+	r.commands = append(r.commands, datagram)
+	return nil
+}
+
+func TestDeviceRemoteIncentiveTableDeleteDispatch(t *testing.T) {
+	local := &incomingCommandRecorder{}
+	remote := NewDeviceRemote(local, "test", nil)
+
+	for i, id := range []model.TariffIdType{0, 17} {
+		message := incentiveTableDeleteMessage("write", "delete", "incentiveTableData", tariffSelector(id))
+		counter, err := remote.HandleSpineMesssage(message)
+		require.NoError(t, err)
+		require.Equal(t, util.Ptr(model.MsgCounterType(1)), counter)
+
+		require.Len(t, local.commands, i+1)
+		command := local.commands[i].Payload.Cmd[0]
+		require.NotNil(t, command.IncentiveTableData)
+		_, deletion := command.ExtractFilter()
+		require.NotNil(t, deletion)
+		require.Equal(t, &model.IncentiveTableDataSelectorsType{
+			Tariff: &model.TariffListDataSelectorsType{TariffId: util.Ptr(id)},
+		}, deletion.IncentiveTableDataSelectors)
+	}
+	narrower := `"incentiveTableDataSelectors":{"tariff":{"tariffId":17},"incentiveSlot":{}}`
+	counter, err := remote.HandleSpineMesssage(incentiveTableDeleteMessage("write", "delete", "incentiveTableData", narrower))
+	require.Error(t, err)
+	require.Nil(t, counter)
+	require.Len(t, local.commands, 2)
 }
