@@ -18,7 +18,10 @@ import (
 	"github.com/golanguzb70/lrucache"
 )
 
-type reqMsgCacheData map[model.MsgCounterType]string
+type reqMsgCacheEntry struct {
+	hash string
+	sent bool
+}
 
 type spineWriterGate func() error
 
@@ -30,7 +33,7 @@ type Sender struct {
 
 	writeHandler shipapi.ShipConnectionDataWriterInterface
 
-	reqMsgCache reqMsgCacheData // cache for unanswered request messages, so we can filter duplicates and not send them
+	reqMsgCache map[model.MsgCounterType]reqMsgCacheEntry // pending writes and requests awaiting a response
 
 	muxNotifyCache sync.RWMutex
 	muxReadCache   sync.RWMutex
@@ -51,7 +54,7 @@ func NewSender(writeI shipapi.ShipConnectionDataWriterInterface) api.SenderInter
 	return &Sender{
 		datagramNotifyCache: &cache,
 		writeHandler:        writeI,
-		reqMsgCache:         make(reqMsgCacheData),
+		reqMsgCache:         make(map[model.MsgCounterType]reqMsgCacheEntry),
 		pendingRoundTrips:   make(map[model.MsgCounterType]*pendingCorrelatedRoundTrip),
 	}
 }
@@ -151,22 +154,13 @@ func (c *Sender) msgCounterForHashFromCache(hash string) *model.MsgCounterType {
 	c.muxReadCache.RLock()
 	defer c.muxReadCache.RUnlock()
 
-	for msgCounter, h := range c.reqMsgCache {
-		if h == hash {
+	for msgCounter, request := range c.reqMsgCache {
+		if request.sent && request.hash == hash {
 			return &msgCounter
 		}
 	}
 
 	return nil
-}
-
-func (c *Sender) hasMsgCounterInCache(msgCounter model.MsgCounterType) bool {
-	c.muxReadCache.RLock()
-	defer c.muxReadCache.RUnlock()
-
-	_, ok := c.reqMsgCache[msgCounter]
-
-	return ok
 }
 
 func (c *Sender) addMsgCounterHashToCache(msgCounter model.MsgCounterType, hash string) {
@@ -186,18 +180,27 @@ func (c *Sender) addMsgCounterHashToCache(msgCounter model.MsgCounterType, hash 
 		delete(c.reqMsgCache, model.MsgCounterType(oldestKey))
 	}
 
-	c.reqMsgCache[msgCounter] = hash
+	c.reqMsgCache[msgCounter] = reqMsgCacheEntry{hash: hash}
 }
 
-// we need to remove the msgCounter from the cache, if we have it cached
-func (c *Sender) ProcessResponseForMsgCounterReference(msgCounterRef *model.MsgCounterType) {
-	if msgCounterRef != nil &&
-		c.hasMsgCounterInCache(*msgCounterRef) {
-		c.muxReadCache.Lock()
-		defer c.muxReadCache.Unlock()
+func (c *Sender) markRequestSent(msgCounter model.MsgCounterType) {
+	c.muxReadCache.Lock()
+	defer c.muxReadCache.Unlock()
 
-		delete(c.reqMsgCache, *msgCounterRef)
+	if request, pending := c.reqMsgCache[msgCounter]; pending {
+		request.sent = true
+		c.reqMsgCache[msgCounter] = request
 	}
+}
+
+// ProcessResponseForMsgCounterReference removes a request once its response arrives.
+func (c *Sender) ProcessResponseForMsgCounterReference(msgCounterRef *model.MsgCounterType) {
+	if msgCounterRef == nil {
+		return
+	}
+	c.muxReadCache.Lock()
+	defer c.muxReadCache.Unlock()
+	delete(c.reqMsgCache, *msgCounterRef)
 }
 
 // Sends request
@@ -234,10 +237,13 @@ func (c *Sender) Request(cmdClassifier model.CmdClassifierType, senderAddress, d
 		datagram.Header.AckRequest = &ackRequest
 	}
 
-	if err := c.writeSpineMessageAdmitted(datagram, admission); err != nil {
+	// A writer can deliver the response before it returns. Register the
+	// counter first, but coalesce duplicates only after the send finishes.
+	reserve := func() error { return c.reserveSpineRequest(admission, *msgCounter, hash) }
+	if err := c.writeSpineMessageAdmittedWithWriterGate(datagram, admission, reserve); err != nil {
 		return msgCounter, err
 	}
-	if err := c.finishSpineRequest(admission, *msgCounter, hash); err != nil {
+	if err := c.finishSpineRequest(admission, *msgCounter); err != nil {
 		return msgCounter, err
 	}
 	return msgCounter, nil
