@@ -188,8 +188,8 @@ func TestProvenanceManifestBindsUpstream(t *testing.T) {
 	if len(manifest.ReviewedPatches) != 1 {
 		t.Fatalf("manifest reviewed_patches = %d; want exactly one upstream race fix", len(manifest.ReviewedPatches))
 	}
-	if len(manifest.DownstreamPatches) != 8 {
-		t.Fatalf("manifest downstream_patches = %d; want eight reviewed squash-compatible contributions", len(manifest.DownstreamPatches))
+	if len(manifest.DownstreamPatches) != 9 {
+		t.Fatalf("manifest downstream_patches = %d; want nine reviewed squash-compatible contributions", len(manifest.DownstreamPatches))
 	}
 	downstream := manifest.DownstreamPatches[0]
 	downstreamWants := []struct{ name, got, want string }{
@@ -369,6 +369,8 @@ func TestProvenanceManifestBindsUpstream(t *testing.T) {
 	if !reflect.DeepEqual(incentiveDelete.Files, wantIncentiveDeleteFiles) {
 		t.Errorf("manifest incentive-delete files = %v; want %v", incentiveDelete.Files, wantIncentiveDeleteFiles)
 	}
+	requestCache := manifest.DownstreamPatches[8]
+	checkRequestCachePatch(t, requestCache.BaseCommit, requestCache.Issue, requestCache.PullRequest, requestCache.Files)
 	for name, record := range map[string]struct {
 		content string
 		patch   string
@@ -380,6 +382,7 @@ func TestProvenanceManifestBindsUpstream(t *testing.T) {
 		"dispatch-disposition":  {content: dispatchDisposition.ContentSHA256, patch: dispatchDisposition.PatchSHA256},
 		"hvac-erratum":          {content: hvacErratum.ContentSHA256, patch: hvacErratum.PatchSHA256},
 		"incentive-delete":      {content: incentiveDelete.ContentSHA256, patch: incentiveDelete.PatchSHA256},
+		"request-cache":         {content: requestCache.ContentSHA256, patch: requestCache.PatchSHA256},
 	} {
 		for kind, digest := range map[string]string{"content": record.content, "patch": record.patch} {
 			if !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(digest) {
@@ -426,6 +429,28 @@ func TestProvenanceManifestBindsUpstream(t *testing.T) {
 		t.Error("manifest dependency_control_inputs must be explicit")
 	}
 }
+func checkRequestCachePatch(t *testing.T, base, issue, pullRequest string, files []string) {
+	t.Helper()
+	for _, check := range []struct{ field, got, want string }{
+		{"base_commit_sha", base, "ea921504e4f228b054b7cd768a8e4638374a190f"},
+		{"issue", issue, "https://github.com/Project-Helianthus/helianthus-spine-go/issues/25"},
+		{"pull_request", pullRequest, "https://github.com/Project-Helianthus/helianthus-spine-go/pull/26"},
+	} {
+		if check.got != check.want {
+			t.Errorf("manifest request-cache.%s = %q; want %q", check.field, check.got, check.want)
+		}
+	}
+	wantFiles := []string{
+		"contracttests/dependency_closure_test.go",
+		"spine/roundtrip.go",
+		"spine/send.go",
+		"spine/send_request_cache_test.go",
+	}
+	if !reflect.DeepEqual(files, wantFiles) {
+		t.Errorf("manifest request-cache files = %v; want %v", files, wantFiles)
+	}
+}
+
 func TestCommittedClosureVerifierIsExecutable(t *testing.T) {
 	path := filepath.Join(repositoryRoot(t), "scripts", "verify_dependency_closure.py")
 	info, err := os.Stat(path)
