@@ -89,13 +89,6 @@ func (c *Sender) sendSpineMessageWithWriterGate(
 	return c.finishSpineSend(admission)
 }
 
-func (c *Sender) writeSpineMessageAdmitted(
-	datagram model.DatagramType,
-	admission spineSendAdmission,
-) error {
-	return c.writeSpineMessageAdmittedWithWriterGate(datagram, admission, nil)
-}
-
 func (c *Sender) writeSpineMessageAdmittedWithWriterGate(
 	datagram model.DatagramType,
 	admission spineSendAdmission,
