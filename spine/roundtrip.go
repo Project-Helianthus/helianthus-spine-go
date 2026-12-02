@@ -197,7 +197,7 @@ func (c *Sender) finishSpineSend(admission spineSendAdmission) error {
 	return nil
 }
 
-func (c *Sender) finishSpineRequest(
+func (c *Sender) reserveSpineRequest(
 	admission spineSendAdmission,
 	msgCounter model.MsgCounterType,
 	hash string,
@@ -214,6 +214,21 @@ func (c *Sender) finishSpineRequest(
 	if len(hash) > 0 {
 		c.addMsgCounterHashToCache(msgCounter, hash)
 	}
+	return nil
+}
+
+func (c *Sender) finishSpineRequest(admission spineSendAdmission, msgCounter model.MsgCounterType) error {
+	c.roundTripMux.Lock()
+	defer c.roundTripMux.Unlock()
+
+	if admission.sender != c {
+		return errors.New("invalid SPINE send admission")
+	}
+	if c.roundTripsClosed {
+		c.ProcessResponseForMsgCounterReference(&msgCounter)
+		return api.ErrCorrelatedRoundTripClosed
+	}
+	c.markRequestSent(msgCounter)
 	return nil
 }
 
