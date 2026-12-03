@@ -38,4 +38,8 @@ type EventPayload struct {
 	Function      model.FunctionType       // required for write commands
 	CmdClassifier *model.CmdClassifierType // optional, used together with EventType EventTypeDataChange
 	Data          any
+	// FilterPartial and FilterDelete describe the incoming update on replies
+	// and notifications. The pointers refer to read-only event data.
+	FilterPartial *model.FilterType
+	FilterDelete  *model.FilterType
 }
