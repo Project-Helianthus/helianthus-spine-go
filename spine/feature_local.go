@@ -366,6 +366,13 @@ func (r *FeatureLocal) SetData(function model.FunctionType, data any) {
 	}
 }
 
+// StoreData replaces the data served in replies without notifying subscribers.
+// It applies the same validation as a full UpdateData.
+func (r *FeatureLocal) StoreData(function model.FunctionType, data any) *model.ErrorType {
+	_, err := r.updateData(false, function, data, nil, nil)
+	return err
+}
+
 func (r *FeatureLocal) UpdateData(function model.FunctionType, data any, filterPartial *model.FilterType, filterDelete *model.FilterType) *model.ErrorType {
 	fctData, err := r.updateData(false, function, data, filterPartial, filterDelete)
 

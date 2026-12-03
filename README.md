@@ -40,6 +40,13 @@ This repository was started as part of the [eebus-go](https://github.com/enbilit
 
 __Important:__ In contrast to the EEBUS recommendation to use a "Generic" client feature, this library does not support this for the local device! Instead one should create a feature type with the client role for every required feature.
 
+## Local feature reply data
+
+`spine.FeatureLocal.StoreData` replaces the data served by a local feature
+without notifying subscribers. It returns the same validation errors as a full
+`UpdateData`. Use the separate subscriber notification path when a
+notification describes a transition rather than the data served by a read.
+
 ## Packages
 
 ### api
