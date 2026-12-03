@@ -73,6 +73,14 @@ func (r *FeatureRemote) UpdateData(persist bool, function model.FunctionType, da
 		return nil, model.NewErrorTypeFromString("function data not found")
 	}
 
+	if persist && filterPartial != nil && filterDelete == nil {
+		switch field := fd.(type) {
+		case *FunctionData[model.DeviceDiagnosisHeartbeatDataType]:
+			return receivePartialDiagnosis(field, data, filterPartial)
+		case *FunctionData[model.DeviceDiagnosisStateDataType]:
+			return receivePartialDiagnosis(field, data, filterPartial)
+		}
+	}
 	return fd.UpdateDataAny(false, persist, data, filterPartial, filterDelete)
 }
 

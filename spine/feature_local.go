@@ -734,6 +734,8 @@ func (r *FeatureLocal) processReply(message *api.Message) *model.ErrorType {
 		Function:      *cmdData.Function,
 		CmdClassifier: util.Ptr(model.CmdClassifierTypeReply),
 		Data:          cmdData.Value,
+		FilterPartial: message.FilterPartial,
+		FilterDelete:  message.FilterDelete,
 	}
 	Events.Publish(payload)
 
@@ -772,6 +774,8 @@ func (r *FeatureLocal) processNotify(function model.FunctionType, data any, filt
 		Function:      function,
 		CmdClassifier: util.Ptr(model.CmdClassifierTypeNotify),
 		Data:          data,
+		FilterPartial: filterPartial,
+		FilterDelete:  filterDelete,
 	}
 	Events.Publish(payload)
 
