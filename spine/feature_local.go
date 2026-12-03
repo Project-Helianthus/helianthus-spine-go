@@ -24,9 +24,7 @@ type FeatureLocal struct {
 
 	writeTimeout           time.Duration
 	writeApprovalCallbacks []api.WriteApprovalCallbackFunc
-	muxWriteReceived       sync.Mutex
-	writeApprovalReceived  map[string]map[model.MsgCounterType]int
-	pendingWriteApprovals  map[string]map[model.MsgCounterType]*time.Timer
+	pendingWriteApprovals  map[string]map[model.MsgCounterType]*pendingWriteApproval
 
 	bindings      []*model.FeatureAddressType // bindings to remote features
 	subscriptions []*model.FeatureAddressType // subscriptions to remote features
@@ -46,8 +44,7 @@ func NewFeatureLocal(id uint, entity api.EntityLocalInterface, ftype model.Featu
 		entity:                entity,
 		functionDataMap:       make(map[model.FunctionType]api.FunctionDataCmdInterface),
 		responseMsgCallback:   make(map[model.MsgCounterType][]func(result api.ResponseMessage)),
-		writeApprovalReceived: make(map[string]map[model.MsgCounterType]int),
-		pendingWriteApprovals: make(map[string]map[model.MsgCounterType]*time.Timer),
+		pendingWriteApprovals: make(map[string]map[model.MsgCounterType]*pendingWriteApproval),
 		writeTimeout:          defaultMaxResponseDelay,
 	}
 
@@ -182,84 +179,83 @@ func (r *FeatureLocal) processWriteApprovalCallbacks(msg *api.Message) {
 	}
 }
 
-func (r *FeatureLocal) addPendingApproval(msg *api.Message) {
-	if r.Role() != model.RoleTypeServer ||
-		msg.DeviceRemote == nil ||
-		msg.RequestHeader == nil ||
-		msg.RequestHeader.MsgCounter == nil {
-		return
-	}
-
-	ski := msg.DeviceRemote.Ski()
-
-	deadline := time.Now().Add(r.writeTimeout)
-	msg.WriteApprovalDeadline = deadline
-	newTimer := time.AfterFunc(time.Until(deadline), func() {
-		r.muxResponseCB.Lock()
-		delete(r.pendingWriteApprovals[ski], *msg.RequestHeader.MsgCounter)
-		r.muxResponseCB.Unlock()
-
-		err := model.NewErrorTypeFromString("write not approved in time by application")
-		_ = msg.FeatureRemote.Device().Sender().ResultError(msg.RequestHeader, r.Address(), err)
-	})
-
-	r.muxResponseCB.Lock()
-	if _, ok := r.pendingWriteApprovals[ski]; !ok {
-		r.pendingWriteApprovals[ski] = make(map[model.MsgCounterType]*time.Timer)
-	}
-	r.pendingWriteApprovals[ski][*msg.RequestHeader.MsgCounter] = newTimer
-	r.muxResponseCB.Unlock()
+type pendingWriteApproval struct {
+	timer    *time.Timer
+	request  *api.Message
+	deadline time.Time
+	votes    int
+	external bool
 }
 
-func (r *FeatureLocal) ApproveOrDenyWrite(msg *api.Message, err model.ErrorType) {
-	if r.Role() != model.RoleTypeServer ||
-		msg.DeviceRemote == nil {
+func (r *FeatureLocal) addPendingApproval(msg *api.Message) {
+	if r.Role() != model.RoleTypeServer || msg.DeviceRemote == nil ||
+		msg.RequestHeader == nil || msg.RequestHeader.MsgCounter == nil {
 		return
 	}
-
-	ski := msg.DeviceRemote.Ski()
-
-	r.muxResponseCB.Lock()
-	timer, ok := r.pendingWriteApprovals[ski][*msg.RequestHeader.MsgCounter]
-	count := len(r.writeApprovalCallbacks)
-	r.muxResponseCB.Unlock()
-
-	// if there is no timer running, we are too late and error has already been sent
-	if !ok || timer == nil {
-		return
-	}
-
-	// do we have enough approvals?
-	r.muxWriteReceived.Lock()
-	defer r.muxWriteReceived.Unlock()
-	if count > 1 && err.ErrorNumber == 0 {
-		amount, ok := r.writeApprovalReceived[ski][*msg.RequestHeader.MsgCounter]
-		if ok {
-			r.writeApprovalReceived[ski][*msg.RequestHeader.MsgCounter] = amount + 1
-		} else {
-			r.writeApprovalReceived[ski] = make(map[model.MsgCounterType]int)
-			r.writeApprovalReceived[ski][*msg.RequestHeader.MsgCounter] = 1
-		}
-		// do we have enough approve messages, if not exit
-		if r.writeApprovalReceived[ski][*msg.RequestHeader.MsgCounter] < count {
-			return
-		}
-	}
-
-	timer.Stop()
-
-	delete(r.writeApprovalReceived[ski], *msg.RequestHeader.MsgCounter)
+	ski, counter := msg.DeviceRemote.Ski(), *msg.RequestHeader.MsgCounter
+	pending := &pendingWriteApproval{request: msg, deadline: time.Now().Add(r.writeTimeout)}
+	msg.WriteApprovalDeadline = pending.deadline
 
 	r.muxResponseCB.Lock()
 	defer r.muxResponseCB.Unlock()
-	delete(r.pendingWriteApprovals[ski], *msg.RequestHeader.MsgCounter)
+	if r.pendingWriteApprovals[ski] == nil {
+		r.pendingWriteApprovals[ski] = make(map[model.MsgCounterType]*pendingWriteApproval)
+	}
+	r.pendingWriteApprovals[ski][counter] = pending
+	pending.timer = time.AfterFunc(time.Until(pending.deadline), func() {
+		r.muxResponseCB.Lock()
+		if r.pendingWriteApprovals[ski][counter] != pending {
+			r.muxResponseCB.Unlock()
+			return
+		}
+		delete(r.pendingWriteApprovals[ski], counter)
+		r.muxResponseCB.Unlock()
+		err := model.NewErrorTypeFromString("write not approved in time by application")
+		_ = msg.FeatureRemote.Device().Sender().ResultError(msg.RequestHeader, r.Address(), err)
+	})
+}
 
-	if err.ErrorNumber == 0 {
-		r.processWrite(msg)
+func (r *FeatureLocal) ApproveOrDenyWrite(msg *api.Message, err model.ErrorType) {
+	r.finishWriteApproval(msg, err, false)
+}
+
+// CompleteExternalWrite resolves a pending approval after the application handles
+// the write. The feature sends the native result without storing the request or
+// publishing a local data change.
+func (r *FeatureLocal) CompleteExternalWrite(msg *api.Message, err model.ErrorType) {
+	r.finishWriteApproval(msg, err, true)
+}
+
+func (r *FeatureLocal) finishWriteApproval(msg *api.Message, err model.ErrorType, external bool) {
+	if r.Role() != model.RoleTypeServer || msg == nil || msg.DeviceRemote == nil ||
+		msg.FeatureRemote == nil || msg.RequestHeader == nil || msg.RequestHeader.MsgCounter == nil {
 		return
 	}
+	ski, counter := msg.DeviceRemote.Ski(), *msg.RequestHeader.MsgCounter
+	r.muxResponseCB.Lock()
+	pending := r.pendingWriteApprovals[ski][counter]
+	if pending == nil || pending.request != msg || !time.Now().Before(pending.deadline) {
+		r.muxResponseCB.Unlock()
+		return
+	}
+	pending.votes++
+	pending.external = pending.external || external
+	if err.ErrorNumber == 0 && pending.votes < len(r.writeApprovalCallbacks) {
+		r.muxResponseCB.Unlock()
+		return
+	}
+	delete(r.pendingWriteApprovals[ski], counter)
+	pending.timer.Stop()
+	r.muxResponseCB.Unlock()
 
-	_ = msg.FeatureRemote.Device().Sender().ResultError(msg.RequestHeader, r.Address(), &err)
+	switch {
+	case err.ErrorNumber != 0:
+		_ = msg.FeatureRemote.Device().Sender().ResultError(msg.RequestHeader, r.Address(), &err)
+	case pending.external:
+		r.acknowledgeWrite(msg)
+	default:
+		r.processWrite(msg)
+	}
 }
 
 func (r *FeatureLocal) SetWriteApprovalTimeout(duration time.Duration) {
@@ -271,7 +267,6 @@ func (r *FeatureLocal) CleanWriteApprovalCaches(ski string) {
 	defer r.muxResponseCB.Unlock()
 
 	delete(r.pendingWriteApprovals, ski)
-	delete(r.writeApprovalReceived, ski)
 }
 
 // Remove subscriptions and bindings from local cache for a remote device
@@ -785,11 +780,14 @@ func (r *FeatureLocal) processNotify(function model.FunctionType, data any, filt
 func (r *FeatureLocal) processWrite(msg *api.Message) {
 	if err := r.executeWrite(msg); err != nil {
 		_ = msg.FeatureRemote.Device().Sender().ResultError(msg.RequestHeader, r.Address(), err)
-	} else if msg.RequestHeader != nil {
-		ackRequest := msg.RequestHeader.AckRequest
-		if ackRequest != nil && *ackRequest {
-			_ = msg.FeatureRemote.Device().Sender().ResultSuccess(msg.RequestHeader, r.Address())
-		}
+	} else {
+		r.acknowledgeWrite(msg)
+	}
+}
+
+func (r *FeatureLocal) acknowledgeWrite(msg *api.Message) {
+	if msg.RequestHeader != nil && msg.RequestHeader.AckRequest != nil && *msg.RequestHeader.AckRequest {
+		_ = msg.FeatureRemote.Device().Sender().ResultSuccess(msg.RequestHeader, r.Address())
 	}
 }
 
