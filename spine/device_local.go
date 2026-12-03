@@ -209,6 +209,9 @@ func (r *DeviceLocal) removeRemoteDevice(ski string) api.DeviceRemoteInterface {
 	// remove all data caches for this device
 	for _, entity := range r.entities {
 		for _, feature := range entity.Features() {
+			if client, ok := feature.(*FeatureLocal); ok {
+				client.forgetConnectionSubscriptions(remoteDevice, nil)
+			}
 			feature.CleanWriteApprovalCaches(ski)
 			feature.CleanRemoteDeviceCaches(remoteDeviceAddress)
 		}
