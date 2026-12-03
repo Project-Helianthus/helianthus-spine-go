@@ -897,3 +897,41 @@ func (s *LocalFeatureTestSuite) Test_Set_Update() {
 	assert.False(s.T(), *modelData.LoadControlLimitData[1].IsLimitChangeable)
 	assert.Nil(s.T(), modelData.LoadControlLimitData[1].TimePeriod)
 }
+
+func (s *LocalFeatureTestSuite) TestStoreDataRepliesWithoutNotifying() {
+	feature := s.localServerFeature
+	store, ok := feature.(interface {
+		StoreData(model.FunctionType, any) *model.ErrorType
+	})
+	s.Require().True(ok, "local feature must support storing reply data")
+
+	remote := s.remoteFeature
+	err := s.localDevice.SubscriptionManager().AddSubscription(remote.Device(), model.SubscriptionManagementRequestCallType{
+		ClientAddress:     remote.Address(),
+		ServerAddress:     feature.Address(),
+		ServerFeatureType: &s.featureType,
+	})
+	s.Require().NoError(err)
+
+	data := &model.DeviceClassificationManufacturerDataType{BrandName: util.Ptr(model.DeviceClassificationStringType("Synthetic"))}
+	s.Require().Nil(store.StoreData(s.function, data))
+	s.Require().NotNil(store.StoreData(model.FunctionType("missing"), data))
+	s.senderMock.AssertNotCalled(s.T(), "Notify", mock.Anything, mock.Anything, mock.Anything)
+
+	s.senderMock.EXPECT().Reply(mock.Anything, mock.Anything, mock.MatchedBy(func(reply model.CmdType) bool {
+		return reflect.DeepEqual(reply.DeviceClassificationManufacturerData, data)
+	})).Return(nil).Once()
+	s.Require().Nil(feature.HandleMessage(&api.Message{
+		FeatureRemote: remote,
+		CmdClassifier: model.CmdClassifierTypeRead,
+		Cmd: model.CmdType{
+			DeviceClassificationManufacturerData: &model.DeviceClassificationManufacturerDataType{},
+		},
+	}))
+
+	replacement := &model.DeviceClassificationManufacturerDataType{BrandName: util.Ptr(model.DeviceClassificationStringType("Updated"))}
+	s.senderMock.EXPECT().Notify(feature.Address(), remote.Address(), mock.MatchedBy(func(cmd model.CmdType) bool {
+		return reflect.DeepEqual(cmd.DeviceClassificationManufacturerData, replacement)
+	})).Return(&s.msgCounter, nil).Once()
+	s.Require().Nil(feature.UpdateData(s.function, replacement, nil, nil))
+}
