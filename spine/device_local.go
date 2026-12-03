@@ -399,7 +399,8 @@ func (r *DeviceLocal) ProcessCmd(datagram model.DatagramType, remoteDevice api.D
 			return errors.New(err.String())
 		}
 
-		if !r.BindingManager().HasLocalFeatureRemoteBinding(localFeature.Address(), remoteFeature.Address()) {
+		if !allowsUnboundWrite(localFeature, *cmdData.Function, remoteFeature) &&
+			!r.BindingManager().HasLocalFeatureRemoteBinding(localFeature.Address(), remoteFeature.Address()) {
 			err := model.NewErrorTypeFromString("write denied due to missing binding")
 			_ = remoteFeature.Device().Sender().ResultError(message.RequestHeader, localFeature.Address(), err)
 			return errors.New(err.String())
