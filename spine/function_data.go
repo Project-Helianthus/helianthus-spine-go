@@ -2,6 +2,7 @@ package spine
 
 import (
 	"fmt"
+	"reflect"
 	"sync"
 
 	"github.com/Project-Helianthus/helianthus-ship-go/logging"
@@ -57,8 +58,12 @@ func (r *FunctionData[T]) UpdateData(remoteWrite, persist bool, newData *T, filt
 	defer r.mux.Unlock()
 
 	if filterPartial == nil && filterDelete == nil && persist {
-		// just set the data
-		r.data = newData
+		// The command may also be delivered to asynchronous event handlers.
+		r.data = nil
+		if newData != nil {
+			owned := *newData
+			r.data = &owned
+		}
 		return r.data, nil
 	}
 
@@ -66,17 +71,39 @@ func (r *FunctionData[T]) UpdateData(remoteWrite, persist bool, newData *T, filt
 		return nil, model.NewErrorTypeFromString(fmt.Sprintf("partial updates are not supported for type '%s'", util.Type[T]().Name()))
 	}
 
-	if r.data == nil {
-		r.data = new(T)
+	owned := new(T)
+	if r.data != nil {
+		*owned = *r.data
+		copyFunctionListRows(owned)
 	}
-
-	updater := any(r.data).(model.Updater)
+	updater := any(owned).(model.Updater)
 	data, success := updater.UpdateList(remoteWrite, persist, newData, filterPartial, filterDelete)
 	if !success {
 		return nil, model.NewErrorTypeFromString("update failed, likely not allowed to write")
 	}
+	if persist {
+		r.data = owned
+	}
 
 	return data, nil
+}
+
+// Model list updates replace fields in rows of a generated list value.
+// Keep those rows private without re-encoding their native scalar values.
+func copyFunctionListRows[T any](owned *T) {
+	value := reflect.ValueOf(owned).Elem()
+	if value.Kind() != reflect.Struct {
+		return
+	}
+	for index := 0; index < value.NumField(); index++ {
+		field := value.Field(index)
+		if field.Kind() != reflect.Slice || !field.CanSet() || field.IsNil() {
+			continue
+		}
+		cloned := reflect.MakeSlice(field.Type(), field.Len(), field.Len())
+		reflect.Copy(cloned, field)
+		field.Set(cloned)
+	}
 }
 
 func (r *FunctionData[T]) DataCopyAny() any {
