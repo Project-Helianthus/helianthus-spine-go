@@ -767,7 +767,10 @@ func (s *LocalFeatureTestSuite) Test_Write_Callback_Timeout() {
 	case request := <-delayed:
 		s.Equal(deadline, request.WriteApprovalDeadline)
 		feature.ApproveOrDenyWrite(msg, model.ErrorType{})
-		feature.ApproveOrDenyWrite(request, model.ErrorType{})
+		complete := feature.(interface {
+			CompleteExternalWrite(*api.Message, model.ErrorType)
+		})
+		complete.CompleteExternalWrite(request, model.ErrorType{})
 	case <-wait:
 		s.T().Fatal("delayed write approval callback did not run")
 	}
@@ -934,4 +937,64 @@ func (s *LocalFeatureTestSuite) TestStoreDataRepliesWithoutNotifying() {
 		return reflect.DeepEqual(cmd.DeviceClassificationManufacturerData, replacement)
 	})).Return(&s.msgCounter, nil).Once()
 	s.Require().Nil(feature.UpdateData(s.function, replacement, nil, nil))
+}
+
+func (s *LocalFeatureTestSuite) TestCompleteExternalWriteRetainsObservedValue() {
+	feature := s.localServerFeatureWrite
+	complete, ok := feature.(interface {
+		CompleteExternalWrite(*api.Message, model.ErrorType)
+		StoreData(model.FunctionType, any) *model.ErrorType
+	})
+	s.Require().True(ok)
+	remote := s.remoteSubFeature
+	s.Require().NoError(s.localDevice.SubscriptionManager().AddSubscription(remote.Device(), model.SubscriptionManagementRequestCallType{
+		ClientAddress: remote.Address(), ServerAddress: feature.Address(), ServerFeatureType: &s.subFeatureType,
+	}))
+	observed := &model.LoadControlLimitListDataType{LoadControlLimitData: []model.LoadControlLimitDataType{
+		{LimitId: util.Ptr(model.LoadControlLimitIdType(1)), IsLimitActive: util.Ptr(true)},
+	}}
+	s.Require().Nil(complete.StoreData(s.serverWriteFunction, observed))
+
+	requested := &model.LoadControlLimitListDataType{LoadControlLimitData: []model.LoadControlLimitDataType{
+		{LimitId: util.Ptr(model.LoadControlLimitIdType(1)), IsLimitActive: util.Ptr(false)},
+	}}
+	msg := &api.Message{
+		RequestHeader: &model.HeaderType{MsgCounter: &s.msgCounter, AckRequest: util.Ptr(true)},
+		CmdClassifier: model.CmdClassifierTypeWrite,
+		FeatureRemote: remote, DeviceRemote: remote.Device(),
+		Cmd: model.CmdType{LoadControlLimitListData: requested},
+	}
+	pending := make(chan *api.Message, 2)
+	for range []int{1, 2} {
+		s.Require().NoError(feature.AddWriteApprovalCallback(func(request *api.Message) {
+			pending <- request
+		}))
+	}
+	wait := func() *api.Message {
+		select {
+		case request := <-pending:
+			return request
+		case <-time.After(5 * time.Second):
+			s.T().Fatal("external approval was not delivered")
+			return nil
+		}
+	}
+	s.senderMock.EXPECT().ResultSuccess(msg.RequestHeader, feature.Address()).Return(nil).Once()
+	s.Require().Nil(feature.HandleMessage(msg))
+	request := wait()
+	complete.CompleteExternalWrite(request, model.ErrorType{})
+	s.senderMock.AssertNotCalled(s.T(), "ResultSuccess", mock.Anything, mock.Anything)
+	feature.ApproveOrDenyWrite(wait(), model.ErrorType{})
+	complete.CompleteExternalWrite(request, model.ErrorType{})
+
+	rejected := *msg
+	rejected.RequestHeader = &model.HeaderType{MsgCounter: util.Ptr(model.MsgCounterType(2)), AckRequest: util.Ptr(true)}
+	refused := model.NewErrorType(model.ErrorNumberTypeCommandRejected, "external owner refused")
+	s.senderMock.EXPECT().ResultError(rejected.RequestHeader, feature.Address(), refused).Return(nil).Once()
+	s.Require().Nil(feature.HandleMessage(&rejected))
+	request = wait()
+	complete.CompleteExternalWrite(request, *refused)
+	complete.CompleteExternalWrite(wait(), model.ErrorType{})
+	s.Equal(observed, feature.DataCopy(s.serverWriteFunction))
+	s.senderMock.AssertNotCalled(s.T(), "Notify", mock.Anything, mock.Anything, mock.Anything)
 }
