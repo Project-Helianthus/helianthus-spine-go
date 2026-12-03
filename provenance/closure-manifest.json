@@ -165,6 +165,22 @@
       "issue": "https://github.com/Project-Helianthus/helianthus-spine-go/issues/25",
       "patch_sha256": "0750bbf6a027ab0f6e9c4a1b34afa64068e8e7cd57b27eec5c38ec862295cb7c",
       "pull_request": "https://github.com/Project-Helianthus/helianthus-spine-go/pull/26"
+    },
+    {
+      "base_commit_sha": "ea8a6df7ea1689e74c60947d0449949722bcbc3d",
+      "content_sha256": "992fbbf5d29084b209804479c49e0abf2570fc163e6200f3143f8ecdbbc6aabf",
+      "files": [
+        "api/feature.go",
+        "contracttests/dependency_closure_test.go",
+        "spine/device_local.go",
+        "spine/feature_connection_subscription.go",
+        "spine/feature_connection_subscription_test.go",
+        "spine/feature_local.go",
+        "spine/nodemanagement_detaileddiscovery.go"
+      ],
+      "issue": "https://github.com/Project-Helianthus/helianthus-spine-go/issues/31",
+      "patch_sha256": "7ba301cb5d6cb639c9d8c2ebe2b1db8309d23a9a3b0a353ce63b398feadfb21b",
+      "pull_request": "https://github.com/Project-Helianthus/helianthus-spine-go/pull/32"
     }
   ],
   "reviewed_patches": [
