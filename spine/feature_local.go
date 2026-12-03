@@ -31,6 +31,9 @@ type FeatureLocal struct {
 	bindings      []*model.FeatureAddressType // bindings to remote features
 	subscriptions []*model.FeatureAddressType // subscriptions to remote features
 
+	connectionSubscriptionMu sync.Mutex
+	connectionSubscriptions  []connectionSubscription
+
 	mux sync.Mutex
 }
 
@@ -524,6 +527,7 @@ func (r *FeatureLocal) RemoveRemoteSubscription(remoteAddress *model.FeatureAddr
 
 // Remove all subscriptions to remote features
 func (r *FeatureLocal) RemoveAllRemoteSubscriptions() {
+	r.removeConnectionSubscriptions()
 	for _, item := range r.subscriptions {
 		_, _ = r.RemoveRemoteSubscription(item)
 	}

@@ -34,6 +34,12 @@ type FeatureInterface interface {
 // deny the write command
 type WriteApprovalCallbackFunc func(msg *Message)
 
+// ConnectedSubscriptionClient manages subscriptions on a selected remote connection.
+type ConnectedSubscriptionClient interface {
+	// EnsureRemoteSubscription reports whether it sent a subscription request.
+	EnsureRemoteSubscription(remote FeatureRemoteInterface) (bool, *model.ErrorType)
+}
+
 // This interface defines all the required functions need to implement a local feature
 type FeatureLocalInterface interface {
 	FeatureInterface

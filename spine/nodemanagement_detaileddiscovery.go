@@ -293,6 +293,13 @@ func (r *NodeManagement) processNotifyDetailedDiscoveryData(message *api.Message
 				bindingMgr.RemoveBindingsForEntity(removedEntity)
 
 				// remove all feature caches for this entity
+				for _, entity := range r.Device().Entities() {
+					for _, feature := range entity.Features() {
+						if client, ok := feature.(*FeatureLocal); ok {
+							client.forgetConnectionSubscriptions(remoteDevice, removedEntity.Address().Entity)
+						}
+					}
+				}
 				r.Device().CleanRemoteEntityCaches(removedEntity.Address())
 			}
 		}
