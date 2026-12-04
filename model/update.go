@@ -2,6 +2,7 @@ package model
 
 import (
 	"reflect"
+	"slices"
 	"sort"
 
 	"github.com/Project-Helianthus/helianthus-spine-go/util"
@@ -33,6 +34,15 @@ type Updater interface {
 //   - the new data set
 //   - true if everything was successful, false if not
 func UpdateList[T any](remoteWrite bool, existingData []T, newData []T, filterPartial, filterDelete *FilterType) ([]T, bool) {
+	if filterDelete != nil && filterDelete.TimeSeriesListDataSelectors != nil {
+		selector := filterDelete.TimeSeriesListDataSelectors
+		if series, ok := any(existingData).([]TimeSeriesDataType); ok && (selector.TimeSeriesSlotId != nil || selector.TimeSeriesId == nil) {
+			incoming := any(newData).([]TimeSeriesDataType)
+			result, success := deleteTimeSeriesSlot(series, incoming, filterPartial, filterDelete)
+			return any(result).([]T), success
+		}
+	}
+
 	success := true
 
 	// process delete filter (with selectors and elements)
@@ -79,6 +89,67 @@ func UpdateList[T any](remoteWrite bool, existingData []T, newData []T, filterPa
 	result = SortData(result)
 
 	return result, success
+}
+
+func deleteTimeSeriesSlot(series, incoming []TimeSeriesDataType, partial, deletion *FilterType) ([]TimeSeriesDataType, bool) {
+	selector := deletion.TimeSeriesListDataSelectors
+	elements := deletion.TimeSeriesDataElements
+	if selector.TimeSeriesId == nil || partial != nil || *deletion != (FilterType{
+		FilterId: deletion.FilterId, CmdControl: deletion.CmdControl,
+		TimeSeriesListDataSelectors: selector, TimeSeriesDataElements: elements,
+	}) {
+		return series, false
+	}
+	if elements != nil && (elements.TimeSeriesSlot == nil ||
+		*elements != (TimeSeriesDataElementsType{TimeSeriesSlot: elements.TimeSeriesSlot}) ||
+		*elements.TimeSeriesSlot != (TimeSeriesSlotElementsType{})) {
+		return series, false
+	}
+	// A delete may carry an empty list or a row bearing only the selected series ID.
+	if len(incoming) != 0 && (len(incoming) != 1 || incoming[0].TimeSeriesId == nil ||
+		*incoming[0].TimeSeriesId != *selector.TimeSeriesId || incoming[0].TimePeriod != nil || len(incoming[0].TimeSeriesSlot) != 0) {
+		return series, false
+	}
+	for i, row := range series {
+		if row.TimeSeriesId == nil || *row.TimeSeriesId != *selector.TimeSeriesId {
+			continue
+		}
+		matches := func(slot TimeSeriesSlotType) bool {
+			return slot.TimeSeriesSlotId != nil && *slot.TimeSeriesSlotId == *selector.TimeSeriesSlotId
+		}
+		if slices.ContainsFunc(row.TimeSeriesSlot, matches) {
+			series = slices.Clone(series)
+			series[i].TimeSeriesSlot = slices.DeleteFunc(slices.Clone(row.TimeSeriesSlot), matches)
+		}
+		break
+	}
+	return series, true
+}
+
+// UpdateList applies a tariff-ID delete to the values list. Full replacements
+// are handled by the feature's unfiltered write path.
+func (r *IncentiveTableDataType) UpdateList(_ bool, persist bool, newList any, partial, deletion *FilterType) (any, bool) {
+	incoming, ok := newList.(*IncentiveTableDataType)
+	if partial != nil || deletion == nil || (newList != nil && !ok) || (incoming != nil && len(incoming.IncentiveTable) != 0) {
+		return r.IncentiveTable, false
+	}
+	selector := deletion.IncentiveTableDataSelectors
+	if selector == nil || selector.Tariff == nil || selector.Tariff.TariffId == nil || selector.Tariff.ActiveTierId != nil ||
+		*deletion != (FilterType{FilterId: deletion.FilterId, CmdControl: deletion.CmdControl, IncentiveTableDataSelectors: selector}) {
+		return r.IncentiveTable, false
+	}
+	id := *selector.Tariff.TariffId
+	matches := func(row IncentiveTableType) bool {
+		return row.Tariff != nil && row.Tariff.TariffId != nil && *row.Tariff.TariffId == id
+	}
+	result := r.IncentiveTable
+	if slices.ContainsFunc(result, matches) {
+		result = slices.DeleteFunc(slices.Clone(result), matches)
+	}
+	if persist {
+		r.IncentiveTable = result
+	}
+	return result, true
 }
 
 // return a list of field names that have the eebus tag
