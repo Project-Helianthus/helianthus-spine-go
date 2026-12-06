@@ -51,6 +51,9 @@ func (r *NodeManagement) processReadBindingData(message *api.Message) error {
 
 func (r *NodeManagement) handleMsgBindingData(message *api.Message) error {
 	switch message.CmdClassifier {
+	case model.CmdClassifierTypeRead:
+		return r.processReadBindingData(message)
+
 	case model.CmdClassifierTypeCall:
 		return r.processReadBindingData(message)
 

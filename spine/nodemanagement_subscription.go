@@ -51,6 +51,9 @@ func (r *NodeManagement) processReadSubscriptionData(message *api.Message) error
 
 func (r *NodeManagement) handleMsgSubscriptionData(message *api.Message) error {
 	switch message.CmdClassifier {
+	case model.CmdClassifierTypeRead:
+		return r.processReadSubscriptionData(message)
+
 	case model.CmdClassifierTypeCall:
 		return r.processReadSubscriptionData(message)
 
