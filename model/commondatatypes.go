@@ -1,5 +1,7 @@
 package model
 
+import "time"
+
 type ElementTagType struct{}
 
 type LabelType string
@@ -11,6 +13,9 @@ type SpecificationVersionType string
 type TimePeriodType struct {
 	StartTime *AbsoluteOrRelativeTimeType `json:"startTime,omitempty"`
 	EndTime   *AbsoluteOrRelativeTimeType `json:"endTime,omitempty"`
+
+	writtenRelativeEnd time.Duration
+	decodedAt          time.Time
 }
 
 type TimePeriodElementsType struct {

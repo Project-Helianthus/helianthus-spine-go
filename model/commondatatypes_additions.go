@@ -43,8 +43,10 @@ func setTimePeriodTypeEndTime(t *tempTimePeriodType) {
 		return
 	}
 
-	time := time.Now().UTC().Add(duration)
-	t.EndTime = NewAbsoluteOrRelativeTimeTypeFromTime(time)
+	decodedAt := time.Now()
+	t.EndTime = NewAbsoluteOrRelativeTimeTypeFromTime(decodedAt.Add(duration))
+	t.writtenRelativeEnd = duration
+	t.decodedAt = decodedAt
 }
 
 func getTimePeriodTypeDuration(t *TimePeriodType) (time.Duration, error) {
@@ -99,6 +101,13 @@ func (t *TimePeriodType) UnmarshalJSON(data []byte) error {
 // otherwise returns an error
 func (t *TimePeriodType) GetDuration() (time.Duration, error) {
 	return getTimePeriodTypeDuration(t)
+}
+
+// WrittenRelativeEnd returns the duration and decode instant of an end-only
+// relative period received through JSON. The boolean reports whether these
+// values are present.
+func (t *TimePeriodType) WrittenRelativeEnd() (time.Duration, time.Time, bool) {
+	return t.writtenRelativeEnd, t.decodedAt, !t.decodedAt.IsZero()
 }
 
 // TimeType xs:time
