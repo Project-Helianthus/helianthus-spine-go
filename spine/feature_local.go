@@ -52,6 +52,7 @@ func NewFeatureLocal(id uint, entity api.EntityLocalInterface, ftype model.Featu
 		res.functionDataMap[fd.FunctionType()] = fd
 	}
 	res.operations = make(map[model.FunctionType]api.OperationsInterface)
+	res.localOperationsMu = new(sync.RWMutex)
 
 	return res
 }
@@ -73,7 +74,9 @@ func (r *FeatureLocal) AddFunctionType(function model.FunctionType, read, write 
 	if r.role != model.RoleTypeServer && r.role != model.RoleTypeSpecial {
 		return
 	}
+	r.localOperationsMu.Lock()
 	if r.operations[function] != nil {
+		r.localOperationsMu.Unlock()
 		return
 	}
 	writePartial := false
@@ -85,6 +88,7 @@ func (r *FeatureLocal) AddFunctionType(function model.FunctionType, read, write 
 	}
 	// partial reads are currently not supported!
 	r.operations[function] = NewOperations(read, false, write, writePartial)
+	r.localOperationsMu.Unlock()
 
 	if r.role == model.RoleTypeServer &&
 		r.ftype == model.FeatureTypeTypeDeviceDiagnosis &&
@@ -95,6 +99,9 @@ func (r *FeatureLocal) AddFunctionType(function model.FunctionType, read, write 
 }
 
 func (r *FeatureLocal) Functions() []model.FunctionType {
+	r.localOperationsMu.RLock()
+	defer r.localOperationsMu.RUnlock()
+
 	var fcts []model.FunctionType
 
 	for key := range r.operations {
@@ -836,6 +843,9 @@ func (r *FeatureLocal) functionData(function model.FunctionType) api.FunctionDat
 }
 
 func (r *FeatureLocal) Information() *model.NodeManagementDetailedDiscoveryFeatureInformationType {
+	r.localOperationsMu.RLock()
+	defer r.localOperationsMu.RUnlock()
+
 	var funs []model.FunctionPropertyType
 	for fun, operations := range r.operations {
 		var functionType = model.FunctionType(fun)

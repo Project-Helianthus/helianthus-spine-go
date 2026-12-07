@@ -2,6 +2,8 @@ package spine
 
 import (
 	"fmt"
+	"maps"
+	"sync"
 
 	"github.com/Project-Helianthus/helianthus-spine-go/api"
 	"github.com/Project-Helianthus/helianthus-spine-go/model"
@@ -14,6 +16,8 @@ type Feature struct {
 	description *model.DescriptionType
 	role        model.RoleType
 	operations  map[model.FunctionType]api.OperationsInterface
+
+	localOperationsMu *sync.RWMutex
 }
 
 var _ api.FeatureInterface = (*Feature)(nil)
@@ -41,7 +45,12 @@ func (r *Feature) Role() model.RoleType {
 }
 
 func (r *Feature) Operations() map[model.FunctionType]api.OperationsInterface {
-	return r.operations
+	if r.localOperationsMu == nil {
+		return r.operations
+	}
+	r.localOperationsMu.RLock()
+	defer r.localOperationsMu.RUnlock()
+	return maps.Clone(r.operations)
 }
 
 func (r *Feature) Description() *model.DescriptionType {
