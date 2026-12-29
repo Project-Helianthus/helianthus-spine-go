@@ -188,8 +188,8 @@ func TestProvenanceManifestBindsUpstream(t *testing.T) {
 	if len(manifest.ReviewedPatches) != 1 {
 		t.Fatalf("manifest reviewed_patches = %d; want exactly one upstream race fix", len(manifest.ReviewedPatches))
 	}
-	if len(manifest.DownstreamPatches) != 14 {
-		t.Fatalf("manifest downstream_patches = %d; want fourteen reviewed squash-compatible contributions", len(manifest.DownstreamPatches))
+	if len(manifest.DownstreamPatches) != 15 {
+		t.Fatalf("manifest downstream_patches = %d; want fifteen reviewed squash-compatible contributions", len(manifest.DownstreamPatches))
 	}
 	downstream := manifest.DownstreamPatches[0]
 	downstreamWants := []struct{ name, got, want string }{
@@ -371,6 +371,19 @@ func TestProvenanceManifestBindsUpstream(t *testing.T) {
 	}
 	requestCache := manifest.DownstreamPatches[8]
 	checkRequestCachePatch(t, requestCache.BaseCommit, requestCache.Issue, requestCache.PullRequest, requestCache.Files)
+	cacheCleanup := manifest.DownstreamPatches[14]
+	if cacheCleanup.Issue != "https://github.com/Project-Helianthus/helianthus-spine-go/issues/49" ||
+		cacheCleanup.PullRequest != "https://github.com/Project-Helianthus/helianthus-spine-go/pull/50" {
+		t.Errorf("manifest cache cleanup issue and pull request = %q and %q; want issue 49 and pull request 50", cacheCleanup.Issue, cacheCleanup.PullRequest)
+	}
+	wantCacheCleanupFiles := []string{
+		"contracttests/dependency_closure_test.go",
+		"spine/feature_local.go",
+		"spine/feature_local_cleanup_test.go",
+	}
+	if !reflect.DeepEqual(cacheCleanup.Files, wantCacheCleanupFiles) {
+		t.Errorf("manifest cache cleanup files = %v; want %v", cacheCleanup.Files, wantCacheCleanupFiles)
+	}
 	for name, record := range map[string]struct {
 		content string
 		patch   string
@@ -383,6 +396,7 @@ func TestProvenanceManifestBindsUpstream(t *testing.T) {
 		"hvac-erratum":          {content: hvacErratum.ContentSHA256, patch: hvacErratum.PatchSHA256},
 		"incentive-delete":      {content: incentiveDelete.ContentSHA256, patch: incentiveDelete.PatchSHA256},
 		"request-cache":         {content: requestCache.ContentSHA256, patch: requestCache.PatchSHA256},
+		"cache-cleanup":         {content: cacheCleanup.ContentSHA256, patch: cacheCleanup.PatchSHA256},
 	} {
 		for kind, digest := range map[string]string{"content": record.content, "patch": record.patch} {
 			if !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(digest) {
